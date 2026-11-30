@@ -10,9 +10,11 @@ from google.genai import types
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 load_dotenv(dotenv_path=ENV_FILE)
 
-MODEL_NAME = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
-REQUEST_TIMEOUT_MS = int(os.getenv("GEMINI_TIMEOUT_MS", "90000"))
-MAX_ATTEMPTS = 2
+PRIMARY_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+FALLBACK_MODELS = ["gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash"]
+MODEL_CHAIN = list(dict.fromkeys([PRIMARY_MODEL, *FALLBACK_MODELS]))
+
+REQUEST_TIMEOUT_MS = int(os.getenv("GEMINI_TIMEOUT_MS", "30000"))
 
 
 def _is_transient_error(error: Exception) -> bool:
@@ -20,7 +22,19 @@ def _is_transient_error(error: Exception) -> bool:
     message = str(error).lower()
     return status in {429, 500, 502, 503, 504} or any(
         marker in message
-        for marker in ("deadline_exceeded", "deadline expired", "timed out", "temporarily unavailable", "429", "500", "502", "503", "504")
+        for marker in (
+            "deadline_exceeded",
+            "deadline expired",
+            "timed out",
+            "temporarily unavailable",
+            "unavailable",
+            "high demand",
+            "429",
+            "500",
+            "502",
+            "503",
+            "504",
+        )
     )
 
 
@@ -43,10 +57,16 @@ def _validate_guidance(result: object) -> dict:
 
 
 def generate_treatment_guidance(
-    crop: str, disease: str, confidence: float, severity: str,
-    symptoms: list, recommendations: list, prevention: list,
+    crop: str,
+    disease: str,
+    confidence: float,
+    severity: str,
+    symptoms: list | str,
+    recommendations: list,
+    prevention: list,
+    language: str = "en",
 ) -> dict:
-    """Generate cautious crop guidance; local treatment remains the fallback."""
+    """Generate cautious crop guidance with automatic model fallback."""
     api_key = os.getenv("GEMINI_API_KEY")
     if not api_key:
         raise RuntimeError("GEMINI_API_KEY is not configured.")
@@ -64,6 +84,15 @@ def generate_treatment_guidance(
         "existing_recommendations": recommendations,
         "existing_prevention": prevention,
     }
+    is_hindi = str(language or "en").strip().lower().startswith("hi")
+    language_rule = (
+        "8. Output language: Write ALL values for treatment_steps, prevention, caution, "
+        "and each product's purpose and safety_note in clear, simple Hindi (Devanagari script) "
+        "easy for Indian farmers to read. Keep all JSON keys and product_suggestions[].category "
+        "in exact English."
+        if is_hindi
+        else "8. Output language: Write all text in clear, simple English."
+    )
     prompt = f"""
 You are an agricultural crop-care assistant for farmers in India.
 The supplied ML result is a prediction, not a confirmed diagnosis.
@@ -88,13 +117,14 @@ Rules:
 6. If chemical crop protection may be necessary, advise consulting a local agricultural officer
    and using only products registered for the crop and disease, following the approved label.
 7. Keep advice practical, cautious and understandable.
+{language_rule}
 """
     try:
         last_error = None
-        for attempt in range(MAX_ATTEMPTS):
+        for model_name in MODEL_CHAIN:
             try:
                 response = client.models.generate_content(
-                    model=MODEL_NAME,
+                    model=model_name,
                     contents=prompt,
                     config=types.GenerateContentConfig(
                         response_mime_type="application/json",
@@ -102,13 +132,13 @@ Rules:
                     ),
                 )
                 if not response.text:
-                    raise ValueError("Gemini returned an empty response.")
+                    raise ValueError(f"{model_name} returned an empty response.")
                 return _validate_guidance(json.loads(response.text))
             except Exception as error:
                 last_error = error
-                if attempt + 1 >= MAX_ATTEMPTS or not _is_transient_error(error):
+                if not _is_transient_error(error):
                     raise
-                time.sleep(2 ** attempt)
-        raise last_error or RuntimeError("Gemini guidance generation failed.")
+                time.sleep(1)
+        raise last_error or RuntimeError("All Gemini models failed.")
     finally:
         client.close()

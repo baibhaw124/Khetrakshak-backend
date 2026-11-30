@@ -1,0 +1,14 @@
+fastapi
+uvicorn[standard]
+sqlalchemy
+psycopg2-binary
+python-dotenv
+python-multipart
+Pillow>=13.0.0
+numpy
+tensorflow
+google-genai
+PyJWT
+bcrypt
+slowapi
+alembic

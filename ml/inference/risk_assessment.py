@@ -1,176 +1,103 @@
 # ============================================================
 # KHETRAKSHAK AI
-# WEATHER-AWARE RISK ASSESSMENT
+# WEATHER-AWARE RISK ASSESSMENT (DECOUPLED FROM CONFIDENCE)
 # ============================================================
 
+SEVERITY_BASE_SCORE = {
+    "high": 75,
+    "medium": 50,
+    "low": 25,
+    "unknown": 45,
+}
 
-def assess_risk(confidence, disease, weather=None):
 
-    confidence = float(confidence)
+def assess_risk(
+    confidence: float,
+    disease: str,
+    severity: str = "Medium",
+    weather: dict | None = None,
+) -> dict:
+    confidence = round(float(confidence), 2)
+    normalized_disease = str(disease or "").strip().lower()
+    normalized_severity = str(severity or "Unknown").strip().lower()
 
-    # --------------------------------------------------------
-    # 1. HEALTHY CROP
-    # --------------------------------------------------------
-
-    if disease.lower() in [
-        "healthy",
-        "healthy leaf",
-        "healthy plant"
-    ]:
+    # 1. Healthy crop
+    if normalized_disease in {"healthy", "healthy leaf", "healthy plant"}:
         return {
             "risk": "Low",
+            "risk_level": "Low",
             "risk_score": 10,
-            "message": "The leaf appears healthy."
+            "disease_severity": "Low",
+            "prediction_confidence": confidence,
+            "weather_applied": False,
+            "weather_adjustment": 0,
+            "uncertainty_flag": confidence < 70,
+            "message": "The leaf appears healthy. Continue routine monitoring.",
         }
 
-    # --------------------------------------------------------
-    # 2. BASE RISK FROM AI CONFIDENCE
-    # --------------------------------------------------------
+    # 2. Base agricultural risk driven by disease severity (NOT model confidence)
+    base_score = SEVERITY_BASE_SCORE.get(normalized_severity, 45)
+    uncertainty_flag = confidence < 70
 
-    if confidence >= 90:
-
-        risk_score = 90
-
-    elif confidence >= 70:
-
-        risk_score = 70
-
-    else:
-
-        risk_score = 40
-
-
-    # --------------------------------------------------------
-    # 3. WEATHER-BASED RISK MODIFIERS
-    # --------------------------------------------------------
-
+    # 3. Weather modifiers (applied only if valid weather inputs are provided)
     weather_adjustment = 0
+    weather_applied = False
 
-    if weather:
-
+    if isinstance(weather, dict):
         temperature = weather.get("temperature")
         humidity = weather.get("humidity")
         rain = weather.get("rain")
         precipitation = weather.get("precipitation")
 
-        # --------------------------------------------
-        # High humidity can support many fungal diseases
-        # --------------------------------------------
-
         if humidity is not None:
-
+            weather_applied = True
             humidity = float(humidity)
-
             if humidity >= 85:
-
-                weather_adjustment += 10
-
+                weather_adjustment += 12
             elif humidity >= 70:
+                weather_adjustment += 6
 
-                weather_adjustment += 5
-
-
-        # --------------------------------------------
-        # Rain / precipitation increases leaf wetness
-        # --------------------------------------------
-
-        if rain is not None:
-
-            rain = float(rain)
-
-            if rain > 5:
-
+        rain_val = rain if rain is not None else precipitation
+        if rain_val is not None:
+            weather_applied = True
+            rain_val = float(rain_val)
+            if rain_val > 5:
                 weather_adjustment += 10
-
-            elif rain > 0:
-
+            elif rain_val > 0:
                 weather_adjustment += 5
-
-        elif precipitation is not None:
-
-            precipitation = float(precipitation)
-
-            if precipitation > 5:
-
-                weather_adjustment += 10
-
-            elif precipitation > 0:
-
-                weather_adjustment += 5
-
-
-        # --------------------------------------------
-        # Temperature range
-        # --------------------------------------------
 
         if temperature is not None:
-
+            weather_applied = True
             temperature = float(temperature)
-
             if 20 <= temperature <= 30:
-
                 weather_adjustment += 5
 
+    risk_score = min(base_score + weather_adjustment, 100)
 
-    # --------------------------------------------------------
-    # 4. FINAL RISK SCORE
-    # --------------------------------------------------------
-
-    risk_score += weather_adjustment
-
-    # Maximum score = 100
-
-    risk_score = min(
-        risk_score,
-        100
-    )
-
-
-    # --------------------------------------------------------
-    # 5. FINAL RISK LEVEL
-    # --------------------------------------------------------
-
-    if risk_score >= 80:
-
-        risk = "High"
-
-        message = (
-            "High disease risk detected. "
-            "Current weather conditions may support disease development. "
-            "Immediate attention recommended."
-        )
-
-    elif risk_score >= 50:
-
-        risk = "Medium"
-
-        message = (
-            "Moderate disease risk detected. "
-            "Current weather conditions may increase disease pressure. "
-            "Monitoring and treatment recommended."
-        )
-
+    # 4. Final risk level and honest messaging
+    if risk_score >= 75:
+        risk_level = "High"
+        base_msg = "High agricultural risk based on disease severity."
+    elif risk_score >= 45:
+        risk_level = "Medium"
+        base_msg = "Moderate agricultural risk based on disease severity."
     else:
+        risk_level = "Low"
+        base_msg = "Low agricultural risk detected."
 
-        risk = "Low"
-
-        message = (
-            "Low disease risk detected. "
-            "Continue monitoring crop health."
-        )
-
-
-    # --------------------------------------------------------
-    # 6. RETURN RESULT
-    # --------------------------------------------------------
+    if weather_applied and weather_adjustment > 0:
+        base_msg += " Local weather conditions may increase disease spread."
+    if uncertainty_flag:
+        base_msg += " Model confidence is low—retake a clearer photo or consult an expert."
 
     return {
-
-        "risk": risk,
-
+        "risk": risk_level,
+        "risk_level": risk_level,
         "risk_score": risk_score,
-
-        "message": message,
-
-        "weather_adjustment": weather_adjustment
+        "disease_severity": severity,
+        "prediction_confidence": confidence,
+        "weather_applied": weather_applied,
+        "weather_adjustment": weather_adjustment,
+        "uncertainty_flag": uncertainty_flag,
+        "message": base_msg,
     }
