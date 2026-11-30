@@ -12,3 +12,4 @@ PyJWT
 bcrypt
 slowapi
 alembic
+psycopg[binary]
